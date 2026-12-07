@@ -36,6 +36,8 @@ SITE_CHECKS = {
     "FaithHub Psalms": "https://parris-tech-services.github.io/FaithHub/psalms.html",
 }
 FAILED = {"failure", "timed_out", "action_required", "startup_failure"}
+REPORT_REPO = "Parris-Tech-Services/chatGPTImprovement-"
+REPORT_WORKFLOW = "Daily real-world quality and accountability"
 MAX_HTTP_BODY = 160_000
 TOWN_RELEASE_URL = "https://repository-town-claude-complete.vercel.app/release.json"
 TOWN_REPO = "joshualparris/JoshMemory"
@@ -206,6 +208,13 @@ def build_report(base: Path, now: datetime, offline: bool) -> dict:
     red = [x["repo"] for x in projects
            if x["state"] == "OBSERVED" and any(
                w["state"] == "FAIL" for w in x["latest_main_workflows"])]
+    # A prior report failure is evidence, but cannot recursively fail its successor.
+    # This run independently tests the report and evaluates the underlying checks.
+    strict_red = [x["repo"] for x in projects
+                  if x["state"] == "OBSERVED" and any(
+                      w["state"] == "FAIL" and not (
+                          x["repo"] == REPORT_REPO and w["workflow"] == REPORT_WORKFLOW)
+                      for w in x["latest_main_workflows"])]
     unknown = [x["repo"] for x in projects if x["state"] == "UNKNOWN"]
     return {
         "generated_at_utc": now.isoformat(),
@@ -216,6 +225,7 @@ def build_report(base: Path, now: datetime, offline: bool) -> dict:
         "live_http_checks": pages,
         "production_release_checks": releases,
         "red_latest_main_workflows_repos": red,
+        "strict_gate_red_repos": strict_red,
         "unknown_api_repos": unknown,
         "source_commit": os.getenv("GITHUB_SHA", "LOCAL/UNSET"),
         "limitations": [
@@ -253,6 +263,32 @@ def as_markdown(report: dict) -> str:
                      f"{item['open_pr_count']} open PR(s). "
                      f"Current HEAD: {current.get('PASS',0)} PASS, {current.get('FAIL',0)} FAIL, "
                      f"{current.get('UNKNOWN',0)} UNKNOWN; evidence {item['current_head_evidence']}")
+    lines.extend(["", "## Confirmed workflow failures requiring follow-up"])
+    failures = 0
+    for item in report["public_projects"]:
+        if item["state"] != "OBSERVED":
+            continue
+        repo = item["repo"]
+        for workflow in item["latest_main_workflows"]:
+            if workflow["state"] != "FAIL":
+                continue
+            failures += 1
+            name = re.sub(r"[^\w .:/+()-]", " ", str(workflow.get("workflow", "Unknown")))[:160]
+            scope = ("current default HEAD" if workflow.get("matches_default_head")
+                     else "historical run; current HEAD UNKNOWN")
+            conclusion = workflow.get("conclusion")
+            conclusion = conclusion if conclusion in FAILED else "failure"
+            url = workflow.get("run_url")
+            link = ""
+            if isinstance(url, str) and re.fullmatch(
+                    r"https://github\.com/" + re.escape(repo) + r"/actions/runs/[0-9]+", url):
+                link = f" — [run]({url})"
+            prior_report = ("; previous report is informational, not a recursive gate"
+                            if repo == REPORT_REPO and workflow["workflow"] == REPORT_WORKFLOW
+                            else "")
+            lines.append(f"- {repo}: **{name}** — {conclusion}; {scope}{prior_report}{link}")
+    if not failures:
+        lines.append("- No confirmed failures in the observed workflow sample; missing evidence is not PASS.")
     lines.extend(["", "## Public page checks — HTTP only"])
     for name, obs in report["live_http_checks"].items():
         lines.append(f"- {name}: **{obs['state']}** — {obs['url']}")
@@ -286,7 +322,7 @@ def main(argv=None) -> int:
         with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as fp:
             fp.write(summary)
     print(summary)
-    fails = bool(report["red_latest_main_workflows_repos"]) or any(
+    fails = bool(report["strict_gate_red_repos"]) or any(
         x["state"] == "FAIL" for x in report["live_http_checks"].values()) or any(
         x["state"] == "FAIL" for x in report.get("production_release_checks", {}).values())
     return 1 if args.strict and fails else 0
