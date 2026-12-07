@@ -215,9 +215,37 @@ class DailyQualityTests(unittest.TestCase):
                 {"repo": q.TOWN_REPO, "state": "OBSERVED", "default_head_sha": "a"*40}])
         self.assertEqual(result["state"], "UNKNOWN")
 
+    def test_previous_report_failure_is_visible_but_not_recursive_gate(self):
+        previous = {"repo": q.REPORT_REPO, "state": "OBSERVED",
+                    "latest_main_workflows": [{"workflow": q.REPORT_WORKFLOW, "state": "FAIL"}]}
+        healthy = {"repo": "example/healthy", "state": "OBSERVED",
+                   "latest_main_workflows": [{"workflow": "CI", "state": "PASS"}]}
+        with (
+            patch.object(q, "REPOSITORIES", (q.REPORT_REPO, "example/healthy")),
+            patch.object(q, "remote_project", side_effect=[previous, healthy]),
+            patch.object(q, "local_scorecard", return_value={}),
+            patch.object(q, "check_public_page", return_value={"state": "PASS"}),
+            patch.object(q, "check_town_production_release", return_value={"state": "PASS"}),
+        ):
+            report = q.build_report(ROOT, datetime.now(timezone.utc), False)
+        self.assertEqual(report["red_latest_main_workflows_repos"], [q.REPORT_REPO])
+        self.assertEqual(report["strict_gate_red_repos"], [])
+
+        healthy["latest_main_workflows"][0]["state"] = "FAIL"
+        previous["latest_main_workflows"].append({"workflow": "Other CI", "state": "FAIL"})
+        with (
+            patch.object(q, "REPOSITORIES", (q.REPORT_REPO, "example/healthy")),
+            patch.object(q, "remote_project", side_effect=[previous, healthy]),
+            patch.object(q, "local_scorecard", return_value={}),
+            patch.object(q, "check_public_page", return_value={"state": "PASS"}),
+            patch.object(q, "check_town_production_release", return_value={"state": "PASS"}),
+        ):
+            report = q.build_report(ROOT, datetime.now(timezone.utc), False)
+        self.assertEqual(report["strict_gate_red_repos"], [q.REPORT_REPO, "example/healthy"])
+
     def test_strict_report_rejects_proven_stale_town_production(self):
         with tempfile.TemporaryDirectory() as d:
-            report = {"red_latest_main_workflows_repos": [], "live_http_checks": {},
+            report = {"red_latest_main_workflows_repos": [], "strict_gate_red_repos": [], "live_http_checks": {},
                       "production_release_checks": {"Repository Town production": {"state": "FAIL"}}}
             with (
                 patch.object(q, "build_report", return_value=report),
