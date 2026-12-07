@@ -1,6 +1,8 @@
 name: Definition of Done policy tests
 on:
+  # Feature changes are checked on PRs; retain an independent main push gate.
   push:
+    branches: [main]
     paths:
       - 'scripts/**'
       - 'tests/**'
