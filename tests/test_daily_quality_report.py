@@ -20,6 +20,36 @@ def sample_run(name, branch="main", conclusion="success", event="push", when="20
 
 
 class DailyQualityTests(unittest.TestCase):
+    def test_failure_summary_links_only_confirmed_safe_runs(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            (root / "docs/evidence").mkdir(parents=True)
+            (root / "docs/MASTER_ACTION_BACKLOG_2026-10-29.csv").write_text(
+                "id,status\nG01,OPEN\n", encoding="utf-8")
+            report = q.build_report(root, datetime(2026, 12, 7, tzinfo=timezone.utc), True)
+        repo = "Parris-Tech-Services/FaithHub"
+        good_url = "https://github.com/" + repo + "/actions/runs/123"
+        report["public_projects"] = [{
+            "repo": repo, "state": "OBSERVED", "open_pr_count": 0,
+            "current_head_evidence": "OBSERVED",
+            "latest_main_workflows": [
+                {"workflow": "Old build", "state": "FAIL", "conclusion": "failure",
+                 "current_head_state": "UNKNOWN", "matches_default_head": False,
+                 "run_url": good_url},
+                {"workflow": "Current check", "state": "FAIL", "conclusion": "timed_out",
+                 "current_head_state": "FAIL", "matches_default_head": True,
+                 "run_url": "https://untrusted.example/run"},
+                {"workflow": "Pending build", "state": "UNKNOWN",
+                 "current_head_state": "UNKNOWN"},
+            ],
+        }]
+        summary = q.as_markdown(report)
+        self.assertIn("Old build** — failure; historical run; current HEAD UNKNOWN", summary)
+        self.assertIn(f"[run]({good_url})", summary)
+        self.assertIn("Current check** — timed_out; current default HEAD", summary)
+        self.assertNotIn("untrusted.example", summary)
+        self.assertNotIn("Pending build", summary)
+
     def test_old_green_does_not_verify_current_head(self):
         rows = q.latest_main_workflows([sample_run('Build')], 'main', 'a'*40)
         self.assertEqual(rows[0]['state'], 'PASS')
