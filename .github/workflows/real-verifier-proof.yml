@@ -1,7 +1,9 @@
 name: Actual AgentWitness + LLMAccountability integration proof
 
 on:
+  # Feature changes are checked on PRs; retain an independent main push gate.
   push:
+    branches: [main]
     paths:
       - 'scripts/verify_agent_stack_ci.py'
       - 'tests/**'
