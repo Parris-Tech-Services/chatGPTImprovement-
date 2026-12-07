@@ -253,6 +253,29 @@ def as_markdown(report: dict) -> str:
                      f"{item['open_pr_count']} open PR(s). "
                      f"Current HEAD: {current.get('PASS',0)} PASS, {current.get('FAIL',0)} FAIL, "
                      f"{current.get('UNKNOWN',0)} UNKNOWN; evidence {item['current_head_evidence']}")
+    lines.extend(["", "## Confirmed workflow failures requiring follow-up"])
+    failures = 0
+    for item in report["public_projects"]:
+        if item["state"] != "OBSERVED":
+            continue
+        repo = item["repo"]
+        for workflow in item["latest_main_workflows"]:
+            if workflow["state"] != "FAIL":
+                continue
+            failures += 1
+            name = re.sub(r"[^\w .:/+()-]", " ", str(workflow.get("workflow", "Unknown")))[:160]
+            scope = ("current default HEAD" if workflow.get("matches_default_head")
+                     else "historical run; current HEAD UNKNOWN")
+            conclusion = workflow.get("conclusion")
+            conclusion = conclusion if conclusion in FAILED else "failure"
+            url = workflow.get("run_url")
+            link = ""
+            if isinstance(url, str) and re.fullmatch(
+                    r"https://github\.com/" + re.escape(repo) + r"/actions/runs/[0-9]+", url):
+                link = f" — [run]({url})"
+            lines.append(f"- {repo}: **{name}** — {conclusion}; {scope}{link}")
+    if not failures:
+        lines.append("- No confirmed failures in the observed workflow sample; missing evidence is not PASS.")
     lines.extend(["", "## Public page checks — HTTP only"])
     for name, obs in report["live_http_checks"].items():
         lines.append(f"- {name}: **{obs['state']}** — {obs['url']}")
